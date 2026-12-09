@@ -1,0 +1,9 @@
+start (Avatar as is)   IoU per step [0.67  0.557 0.591]  scales {'all': 1.0, 'head': 1.0, 'arm': 1.0, 'forearm': 1.0, 'leg': 1.0, 'shin': 1.0, 'torso_w': 1.0, 'torso_d': 1.0}  [55s]
+pose only              IoU per step [0.708 0.679 0.663]  scales {'all': 1.0, 'head': 1.0, 'arm': 1.0, 'forearm': 1.0, 'leg': 1.0, 'shin': 1.0, 'torso_w': 1.0, 'torso_d': 1.0}  [201s]
+round 1: shape         IoU per step [0.721 0.702 0.665]  scales {'all': 0.92, 'head': 0.97, 'arm': 1.1, 'forearm': 1.1, 'leg': 1.05, 'shin': 1.07, 'torso_w': 1.18, 'torso_d': 1.17}  [212s]
+round 1: pose          IoU per step [0.718 0.708 0.679]  scales {'all': 0.92, 'head': 0.97, 'arm': 1.1, 'forearm': 1.1, 'leg': 1.05, 'shin': 1.07, 'torso_w': 1.18, 'torso_d': 1.17}  [313s]
+round 2: shape         IoU per step [0.723 0.716 0.679]  scales {'all': 0.87, 'head': 1.0, 'arm': 1.21, 'forearm': 1.13, 'leg': 1.09, 'shin': 1.14, 'torso_w': 1.29, 'torso_d': 1.23}  [325s]
+round 2: pose          IoU per step [0.727 0.721 0.685]  scales {'all': 0.87, 'head': 1.0, 'arm': 1.21, 'forearm': 1.13, 'leg': 1.09, 'shin': 1.14, 'torso_w': 1.29, 'torso_d': 1.23}  [426s]
+round 3: shape         IoU per step [0.728 0.723 0.682]  scales {'all': 0.84, 'head': 1.04, 'arm': 1.31, 'forearm': 1.12, 'leg': 1.12, 'shin': 1.2, 'torso_w': 1.37, 'torso_d': 1.25}  [433s]
+round 3: pose          IoU per step [0.73  0.726 0.691]  scales {'all': 0.84, 'head': 1.04, 'arm': 1.31, 'forearm': 1.12, 'leg': 1.12, 'shin': 1.2, 'torso_w': 1.37, 'torso_d': 1.25}  [518s]
+held-out step 8 {'avatar proportions': 0.708, 'beren proportions': 0.749}

@@ -10,3 +10,7 @@ PLAN.md
 # local tooling
 .venv/
 __pycache__/
+# meshes and pictures made from game art
+*.ply
+*.glb
+beren/renders/

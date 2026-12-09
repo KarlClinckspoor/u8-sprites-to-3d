@@ -20,5 +20,7 @@ for i,o in enumerate(objs):
     e=o.evaluated_get(dg); m=e.to_mesh(); m.calc_loop_triangles()
     V=np.array([v.co[:] for v in m.vertices]); T=np.array([t.vertices[:] for t in m.loop_triangles])
     d[f'V_{i}']=V; d[f'T_{i}']=T
+    d[f'M_{i}']=np.array([t.material_index for t in m.loop_triangles])
+    d[f'MN_{i}']=np.array([s.material.name if s.material else '' for s in o.material_slots] or [''])
     e.to_mesh_clear()
 np.savez(out,**d); print("parts",len(objs))

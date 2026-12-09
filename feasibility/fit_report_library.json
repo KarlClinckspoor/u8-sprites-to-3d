@@ -1,0 +1,74 @@
+{
+ "0": {
+  "library_pick": 4,
+  "start_vertex_px": 1.5631750399054603,
+  "fit_vertex_px": 1.4377183535245348,
+  "start_joint_deg": 16.44252101067704,
+  "fit_joint_deg": 11.741613189353005,
+  "iou": 0.8842599900212094
+ },
+ "1": {
+  "library_pick": 2,
+  "start_vertex_px": 1.6931269040594732,
+  "fit_vertex_px": 1.407647707701261,
+  "start_joint_deg": 14.657562366883877,
+  "fit_joint_deg": 9.349817162328927,
+  "iou": 0.845428579288223
+ },
+ "2": {
+  "library_pick": 1,
+  "start_vertex_px": 1.6931269040594712,
+  "fit_vertex_px": 1.4109672070987749,
+  "start_joint_deg": 14.657562366883871,
+  "fit_joint_deg": 11.11907423855599,
+  "iou": 0.8151379076263197
+ },
+ "3": {
+  "library_pick": 1,
+  "start_vertex_px": 1.3682905063385502,
+  "fit_vertex_px": 1.053129345812272,
+  "start_joint_deg": 15.78338611096739,
+  "fit_joint_deg": 10.759131995967934,
+  "iou": 0.8860853972689697
+ },
+ "4": {
+  "library_pick": 0,
+  "start_vertex_px": 1.5631750399054603,
+  "fit_vertex_px": 1.5435715828865029,
+  "start_joint_deg": 16.442521010677044,
+  "fit_joint_deg": 10.941464644064945,
+  "iou": 0.8800299360260391
+ },
+ "5": {
+  "library_pick": 6,
+  "start_vertex_px": 1.4738292519175415,
+  "fit_vertex_px": 0.9995076925625752,
+  "start_joint_deg": 15.411872261756447,
+  "fit_joint_deg": 12.518153422755537,
+  "iou": 0.8339624296916691
+ },
+ "6": {
+  "library_pick": 5,
+  "start_vertex_px": 1.4738292519175398,
+  "fit_vertex_px": 0.8442337901370559,
+  "start_joint_deg": 15.411872261756443,
+  "fit_joint_deg": 11.036465877962128,
+  "iou": 0.8451269533617864
+ },
+ "7": {
+  "library_pick": 5,
+  "start_vertex_px": 1.4716505769622685,
+  "fit_vertex_px": 0.7296644925173723,
+  "start_joint_deg": 19.20584516749182,
+  "fit_joint_deg": 9.990390511715718,
+  "iou": 0.8627066446096524
+ },
+ "8": {
+  "library_pick": 0,
+  "start_vertex_px": 1.1756437899306422,
+  "fit_vertex_px": 2.176194819818003,
+  "start_joint_deg": 8.783818033079912,
+  "fit_joint_deg": 12.683446054766318,
+  "iou": 0.8884786987307762
+ }
+}

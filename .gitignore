@@ -1,0 +1,12 @@
+# Origin's assets and anything derived from their data stay local
+*.zip
+*.fbx
+*.FBX
+*.3ds
+*.PRJ
+export/
+*.npz
+PLAN.md
+# local tooling
+.venv/
+__pycache__/

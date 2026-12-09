@@ -1,0 +1,661 @@
+From 8cc5ce90987da4b25449c62dc35734b1ecb5342d Mon Sep 17 00:00:00 2001
+From: KarlClinckspoor <30571394+karlclinckspoor@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:12:34 -0300
+Subject: [PATCH] Editor: --export-sprites, actor shapes by action, direction
+ and step
+
+Reads ANIM.DAT (data/animdat, after u8/animfile.cpp) and writes, for each shape, its
+frames, every action/direction/step view on one canvas aligned on the hot spot, contact
+sheets and a shape.json with offsets, flags and the TYPEFLAG box. For U8SpritesTo3D.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01J91bguPnUPN3NmbqnR6w8H
+---
+ ultima8-portable/editor/CMakeLists.txt        |   4 +
+ ultima8-portable/editor/src/data/animdat.cpp  | 147 ++++++++++
+ ultima8-portable/editor/src/data/animdat.h    |  50 ++++
+ ultima8-portable/editor/src/main.cpp          |  50 +++-
+ .../editor/src/ui/spriteexport.cpp            | 251 ++++++++++++++++++
+ ultima8-portable/editor/src/ui/spriteexport.h |  37 +++
+ 6 files changed, 536 insertions(+), 3 deletions(-)
+ create mode 100644 ultima8-portable/editor/src/data/animdat.cpp
+ create mode 100644 ultima8-portable/editor/src/data/animdat.h
+ create mode 100644 ultima8-portable/editor/src/ui/spriteexport.cpp
+ create mode 100644 ultima8-portable/editor/src/ui/spriteexport.h
+
+diff --git a/ultima8-portable/editor/CMakeLists.txt b/ultima8-portable/editor/CMakeLists.txt
+index 207b770..ceb75dd 100644
+--- a/ultima8-portable/editor/CMakeLists.txt
++++ b/ultima8-portable/editor/CMakeLists.txt
+@@ -20,6 +20,8 @@ option(U8EDIT_TESTS "Build u8edit-tests" OFF)
+ find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
+ 
+ add_library(u8edit_core STATIC
++	src/data/animdat.cpp
++	src/data/animdat.h
+ 	src/data/disasm.cpp
+ 	src/data/disasm.h
+ 	src/data/flex.cpp
+@@ -77,6 +79,8 @@ add_library(u8edit_core STATIC
+ 	src/ui/searchpanel.cpp
+ 	src/ui/searchpanel.h
+ 	src/ui/minimap.h
++	src/ui/spriteexport.cpp
++	src/ui/spriteexport.h
+ 	src/ui/shapebrowser.cpp
+ 	src/ui/shapebrowser.h
+ 	src/ui/translatedialog.cpp
+diff --git a/ultima8-portable/editor/src/data/animdat.cpp b/ultima8-portable/editor/src/data/animdat.cpp
+new file mode 100644
+index 0000000..270f6e5
+--- /dev/null
++++ b/ultima8-portable/editor/src/data/animdat.cpp
+@@ -0,0 +1,147 @@
++#include "data/animdat.h"
++
++#include <QFile>
++
++static uint16_t rd16(const QByteArray &d, qint64 at)
++{
++	return uint16_t(uint8_t(d[at])) | uint16_t(uint8_t(d[at + 1])) << 8;
++}
++
++static uint32_t rd32(const QByteArray &d, qint64 at)
++{
++	return uint32_t(rd16(d, at)) | uint32_t(rd16(d, at + 2)) << 16;
++}
++
++static int sext(int v, int bits)
++{
++	const int sign = 1 << (bits - 1);
++	return (v & (sign - 1)) - (v & sign);
++}
++
++bool AnimDat::load(const QString &path, QString *error)
++{
++	QFile f(path);
++	if (!f.open(QIODevice::ReadOnly))
++	{
++		if (error)
++			*error = QStringLiteral("Cannot open %1").arg(path);
++		return false;
++	}
++	data_ = f.readAll();
++	if (data_.size() < 0x800 * 4)
++	{
++		if (error)
++			*error = QStringLiteral("%1 is too short").arg(path);
++		return false;
++	}
++	return true;
++}
++
++// The file starts with 0x800 shape offsets; a shape's offset leads to 64 action offsets
++// (AnimHeader); an action is a 4-byte header and then frames * 8 steps of 6 bytes, the
++// directions one after another.
++QVector<AnimAction> AnimDat::actions(int shape) const
++{
++	QVector<AnimAction> out;
++	if (shape < 0 || shape >= 0x800)
++		return out;
++	const qint64 size = data_.size();
++	const uint32_t head = rd32(data_, shape * 4);
++	if (!head || head + 64 * 4 > size)
++		return out;
++	for (int a = 0; a < 64; a++)
++	{
++		const uint32_t at = rd32(data_, head + a * 4);
++		if (!at || at + 4 > size)
++			continue;
++		const uint16_t w0 = rd16(data_, at), w1 = rd16(data_, at + 2);
++		AnimAction act;
++		act.action = a;
++		act.frames = w0 & 0xff;
++		act.twoStep = w0 & 0x100;
++		act.attack = w0 & 0x200;
++		act.looping = w0 & 0x400;
++		act.unstoppable = w0 & 0x800;
++		act.looping2 = w0 & 0x1000;
++		act.flag20 = w0 & 0x2000;
++		act.flag40 = w0 & 0x4000;
++		act.hanging = w0 & 0x8000;
++		act.repeat = w1 & 0xf;
++		act.header = w1;
++		if (!act.frames || at + 4 + qint64(act.frames) * 8 * 6 > size)
++			continue;
++		for (int dir = 0; dir < 8; dir++)
++			for (int i = 0; i < act.frames; i++)
++			{
++				const qint64 p = at + 4 + (qint64(dir) * act.frames + i) * 6;
++				const uint16_t u0 = rd16(data_, p), u1 = rd16(data_, p + 2), u2 = rd16(data_, p + 4);
++				AnimStep s;
++				s.frame = u0 & 0x7ff;
++				s.special = u0 & 0x800;
++				s.flagsHi = u0 >> 12;
++				s.deltaZ = int8_t(u1 & 0xff);
++				s.sfx = u1 >> 8;
++				s.deltaDir = sext(u2 & 0x1ff, 9);
++				s.onGround = u2 & 0x200;
++				s.attackRange = (u2 >> 10) & 7;
++				s.flipped = u2 & 0x2000;
++				s.callUsecode = u2 & 0x4000;
++				s.flag80 = u2 & 0x8000;
++				act.steps[dir] << s;
++			}
++		out << act;
++	}
++	return out;
++}
++
++QString animActionName(int action)
++{
++	switch (action)
++	{
++	case 0: return QStringLiteral("walk");
++	case 1: return QStringLiteral("run");
++	case 2: return QStringLiteral("stand");
++	case 3: return QStringLiteral("jump_up");
++	case 4: return QStringLiteral("stand_up");
++	case 5: return QStringLiteral("draw_weapon");
++	case 6: return QStringLiteral("sheath_weapon");
++	case 7: return QStringLiteral("attack");
++	case 8: return QStringLiteral("advance");
++	case 9: return QStringLiteral("retreat");
++	case 10: return QStringLiteral("running_leap");
++	case 11: return QStringLiteral("shake_head");
++	case 12: return QStringLiteral("step");
++	case 13: return QStringLiteral("stumble_back");
++	case 14: return QStringLiteral("die");
++	case 15: return QStringLiteral("combat_stand");
++	case 16: return QStringLiteral("land");
++	case 17: return QStringLiteral("jump");
++	case 18: return QStringLiteral("airwalk_jump");
++	case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26:
++		return QStringLiteral("climb%1").arg(16 + (action - 19) * 8);
++	case 27: case 28: case 29: case 30: case 31:
++		return QStringLiteral("cast%1").arg(action - 26);
++	case 32: return QStringLiteral("look_left");
++	case 33: return QStringLiteral("look_right");
++	case 34: return QStringLiteral("kneel_down");
++	case 35: return QStringLiteral("kneel");
++	case 42: return QStringLiteral("edge_balance");
++	case 44: return QStringLiteral("fall_back");
++	case 45: return QStringLiteral("hang");
++	case 46: return QStringLiteral("climb_up");
++	case 47: return QStringLiteral("fidget1");
++	case 48: return QStringLiteral("fidget2");
++	case 49: return QStringLiteral("kneel2");
++	case 50: return QStringLiteral("kneel_up");
++	case 51: return QStringLiteral("sit_down");
++	case 52: return QStringLiteral("sit_up");
++	case 53: return QStringLiteral("talk");
++	case 55: return QStringLiteral("work");
++	case 56: return QStringLiteral("drown");
++	case 57: return QStringLiteral("burn");
++	case 58: return QStringLiteral("kick");
++	case 59: return QStringLiteral("block_start");
++	case 60: return QStringLiteral("block_end");
++	}
++	return QStringLiteral("anim%1").arg(action);
++}
+diff --git a/ultima8-portable/editor/src/data/animdat.h b/ultima8-portable/editor/src/data/animdat.h
+new file mode 100644
+index 0000000..2057ef7
+--- /dev/null
++++ b/ultima8-portable/editor/src/data/animdat.h
+@@ -0,0 +1,50 @@
++// ANIM.DAT: each actor shape's animations, by action, direction and step (u8/animfile.cpp).
++#pragma once
++
++#include <QString>
++#include <QVector>
++
++#include <cstdint>
++
++// One step of an animation in one direction (u8/anode.h, three 16-bit units of Borland bit
++// fields from the low bit up).
++struct AnimStep
++{
++	int frame = 0;			// the shape's frame
++	bool special = false;	// run the type's special animation code
++	int flagsHi = 0;
++	int deltaZ = 0;
++	int sfx = 0;
++	int deltaDir = 0;		// distance moved, in steps of 4 world units
++	bool onGround = false;
++	int attackRange = 0;
++	bool flipped = false;	// the frame is drawn mirrored about its hot spot
++	bool callUsecode = false;
++	bool flag80 = false;
++};
++
++// One action (u8/astream.h): its header flags and its steps for each of the 8 directions.
++struct AnimAction
++{
++	int action = -1;
++	int frames = 0;
++	bool twoStep = false, attack = false, looping = false, unstoppable = false;
++	bool looping2 = false, flag20 = false, flag40 = false, hanging = false;
++	int repeat = 0;
++	uint16_t header = 0;	// the second header word, raw
++	QVector<AnimStep> steps[8];	// steps[dir][i]
++};
++
++class AnimDat
++{
++public:
++	bool load(const QString &path, QString *error);
++	// The shape's actions, in action order; empty when it has none.
++	QVector<AnimAction> actions(int shape) const;
++
++private:
++	QByteArray data_;
++};
++
++// The decomp's name for an action number (u8/animcach.h), or "anim<n>".
++QString animActionName(int action);
+diff --git a/ultima8-portable/editor/src/main.cpp b/ultima8-portable/editor/src/main.cpp
+index 7596ea7..1a2ef6f 100644
+--- a/ultima8-portable/editor/src/main.cpp
++++ b/ultima8-portable/editor/src/main.cpp
+@@ -2,13 +2,15 @@
+ //
+ //   u8edit [--data DIR] [--save FILE] [--map N]
+ //   u8edit [--data DIR] [--save FILE] --export-web OUT [--maps 1,3,...]
++//   u8edit [--data DIR] --export-sprites OUT [--shapes 1,...]
+ //
+ // An editor for Ultima VIII's world and game data.
+ //
+ // With no --data it uses U8_DATA, then the folder it last used, then the port's (data= in
+ // u8port.cfg), then asks. The switches after that are for testing and for pictures: they set up
+ // a view, save it, and quit. --export-web writes the maps for the Ultima Cartographer
+-// (ui/webexport.h) without a window, prints a size report, and quits.
++// (ui/webexport.h) without a window, prints a size report, and quits. --export-sprites writes
++// actor shapes' frames by action, direction and step (ui/spriteexport.h) the same way.
+ 
+ #include <QAction>
+ #include <QApplication>
+@@ -34,6 +36,7 @@
+ #include "ui/mainwindow.h"
+ #include "ui/mapview.h"
+ #include "ui/usecodeview.h"
++#include "ui/spriteexport.h"
+ #include "ui/webexport.h"
+ 
+ static void darkPalette(QApplication &app)
+@@ -108,13 +111,50 @@ static int exportWeb(const QString &dir, const QString &save, const QString &out
+ 	return 0;
+ }
+ 
++// --export-sprites: write the shapes' views, quit; 0 on success.
++static int exportSprites(const QString &dir, const QString &out, const QString &shapeList)
++{
++#ifdef _WIN32
++	if (!GetStdHandle(STD_OUTPUT_HANDLE) && AttachConsole(ATTACH_PARENT_PROCESS))
++	{
++		freopen("CONOUT$", "w", stdout);
++		freopen("CONOUT$", "w", stderr);
++	}
++#endif
++	QTextStream report(stdout);
++	QTextStream err(stderr);
++	if (dir.isEmpty())
++	{
++		err << "u8edit: no game folder (give --data)" << Qt::endl;
++		return 1;
++	}
++	SpriteExport::Options options;
++	for (const QString &s : shapeList.split(QLatin1Char(','), Qt::SkipEmptyParts))
++	{
++		bool ok = false;
++		options.shapes << s.trimmed().toInt(&ok, 0);
++		if (!ok)
++		{
++			err << "u8edit: --shapes wants numbers, as 1,0x2e" << Qt::endl;
++			return 1;
++		}
++	}
++	QString error;
++	if (!SpriteExport::write(dir, out, options, report, &error))
++	{
++		err << "u8edit: " << error << Qt::endl;
++		return 1;
++	}
++	return 0;
++}
++
+ int main(int argc, char **argv)
+ {
+ #ifndef _WIN32
+ 	// The export opens no window, so it can run where there is no display. (On Windows the
+ 	// usual platform plugin is enough, and the offscreen one is often not shipped.)
+ 	for (int i = 1; i < argc; i++)
+-		if (!strncmp(argv[i], "--export-web", 12) && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") &&
++		if ((!strncmp(argv[i], "--export-web", 12) || !strncmp(argv[i], "--export-sprites", 16)) && qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") &&
+ 			qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
+ 			qputenv("QT_QPA_PLATFORM", "offscreen");
+ #endif
+@@ -142,8 +182,10 @@ int main(int argc, char **argv)
+ 	QCommandLineOption noEggs("no-eggs", "Start with eggs hidden.");
+ 	QCommandLineOption exportWebDir("export-web", "Write the maps for the Ultima Cartographer to this folder, then quit.", "dir");
+ 	QCommandLineOption exportMaps("maps", "With --export-web: the maps to write (default: every map with items).", "1,3,...");
++	QCommandLineOption exportSpritesDir("export-sprites", "Write actor shapes' frames by action, direction and step to this folder, then quit.", "dir");
++	QCommandLineOption exportShapes("shapes", "With --export-sprites: the shapes to write (default: 1, the Avatar).", "1,...");
+ 	cl.addOptions({data, save, map, at, zoom, pick, roof, size, shot, graph, tab, usecodeClass, codeGraph, noEggs,
+-		exportWebDir, exportMaps});
++		exportWebDir, exportMaps, exportSpritesDir, exportShapes});
+ 	cl.process(app);
+ 
+ 	QString dir = cl.value(data);
+@@ -154,6 +196,8 @@ int main(int argc, char **argv)
+ 	if (dir.isEmpty())
+ 		dir = MainWindow::portDataDir();
+ 
++	if (cl.isSet(exportSpritesDir))
++		return exportSprites(dir, cl.value(exportSpritesDir), cl.value(exportShapes));
+ 	if (cl.isSet(exportWebDir))
+ 		return exportWeb(dir, cl.value(save), cl.value(exportWebDir), cl.value(exportMaps));
+ 
+diff --git a/ultima8-portable/editor/src/ui/spriteexport.cpp b/ultima8-portable/editor/src/ui/spriteexport.cpp
+new file mode 100644
+index 0000000..77c8732
+--- /dev/null
++++ b/ultima8-portable/editor/src/ui/spriteexport.cpp
+@@ -0,0 +1,251 @@
++#include "ui/spriteexport.h"
++
++#include <QDir>
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QJsonObject>
++#include <QPainter>
++#include <QTextStream>
++
++#include <algorithm>
++#include <climits>
++
++#include "data/animdat.h"
++#include "data/shapes.h"
++
++namespace SpriteExport
++{
++
++static QString findFile(const QDir &dir, const QString &name)
++{
++	for (const QString &entry : dir.entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot))
++		if (entry.compare(name, Qt::CaseInsensitive) == 0)
++			return dir.filePath(entry);
++	return QString();
++}
++
++// The canvas every view of a shape shares: big enough for any frame either way round, with the
++// hot spot at (hx, hy).
++struct Canvas
++{
++	int width = 0, height = 0, hx = 0, hy = 0;
++};
++
++static Canvas canvasFor(const Shapes &shapes, int shape)
++{
++	int left = INT_MAX, top = INT_MAX, right = INT_MIN, bottom = INT_MIN;
++	for (int i = 0; i < shapes.frameCount(shape); i++)
++	{
++		const Frame *f = shapes.frame(shape, i);
++		if (!f)
++			continue;
++		left = std::min({left, f->left(false), f->left(true)});
++		right = std::max({right, f->left(false) + f->width - 1, f->left(true) + f->width - 1});
++		top = std::min(top, f->top());
++		bottom = std::max(bottom, f->top() + f->height - 1);
++	}
++	Canvas c;
++	if (left > right)
++		return c;
++	c.width = right - left + 1;
++	c.height = bottom - top + 1;
++	c.hx = -left;
++	c.hy = -top;
++	return c;
++}
++
++static QImage view(const Canvas &c, const Frame *f, bool flip)
++{
++	QImage img(c.width, c.height, QImage::Format_ARGB32);
++	img.fill(0);
++	if (!f)
++		return img;
++	QPainter p(&img);
++	p.setCompositionMode(QPainter::CompositionMode_Source);
++	p.drawImage(c.hx + f->left(flip), c.hy + f->top(), flip ? f->flipped : f->image);
++	return img;
++}
++
++// A grid of cells for looking at: a dark background, cells framed, the hot spot a red dot.
++static QImage sheet(const Canvas &c, const QVector<QVector<QImage>> &rows, int scale)
++{
++	int cols = 0;
++	for (const auto &r : rows)
++		cols = std::max(cols, int(r.size()));
++	const int gap = 2, cw = c.width * scale, ch = c.height * scale;
++	QImage img(gap + cols * (cw + gap), gap + int(rows.size()) * (ch + gap), QImage::Format_ARGB32);
++	img.fill(QColor(30, 30, 36));
++	QPainter p(&img);
++	for (int y = 0; y < rows.size(); y++)
++		for (int x = 0; x < rows[y].size(); x++)
++		{
++			const QRect cell(gap + x * (cw + gap), gap + y * (ch + gap), cw, ch);
++			p.fillRect(cell, QColor(70, 70, 80));
++			p.drawImage(cell, rows[y][x]);
++			p.fillRect(cell.x() + c.hx * scale, cell.y() + c.hy * scale, scale, scale, Qt::red);
++		}
++	return img;
++}
++
++static bool savePng(const QImage &img, const QString &path, QString *error)
++{
++	if (img.save(path, "PNG"))
++		return true;
++	if (error)
++		*error = QStringLiteral("Cannot write %1").arg(path);
++	return false;
++}
++
++static bool writeShape(const Shapes &shapes, const AnimDat &anims, int shape, const QDir &root, const Options &options,
++	QTextStream &report, QString *error)
++{
++	const int nframes = shapes.frameCount(shape);
++	const Canvas c = canvasFor(shapes, shape);
++	if (!nframes || !c.width)
++	{
++		if (error)
++			*error = QStringLiteral("Shape %1 has no frames").arg(shape);
++		return false;
++	}
++	const QString base = QStringLiteral("shape_%1").arg(shape, 4, 10, QLatin1Char('0'));
++	if (!root.mkpath(base + "/frames") || !root.mkpath(base + "/views") || !root.mkpath(base + "/sheets"))
++	{
++		if (error)
++			*error = QStringLiteral("Cannot make folders in %1").arg(root.path());
++		return false;
++	}
++	const QDir dir(root.filePath(base));
++
++	// The stored frames.
++	QJsonArray frames;
++	QVector<QVector<QImage>> frameRows;
++	for (int i = 0; i < nframes; i++)
++	{
++		const Frame *f = shapes.frame(shape, i);
++		QJsonObject o{{"index", i}};
++		if (f)
++		{
++			o["width"] = f->width;
++			o["height"] = f->height;
++			o["xoff"] = f->xoff;
++			o["yoff"] = f->yoff;
++			int count = 0;
++			for (uint8_t b : f->opaque)
++				count += b;
++			o["pixels"] = count;
++			QImage img = f->image.convertToFormat(QImage::Format_ARGB32);
++			if (!savePng(img, dir.filePath(QStringLiteral("frames/%1.png").arg(i, 3, 10, QLatin1Char('0'))), error))
++				return false;
++		}
++		else
++			o["missing"] = true;
++		frames.append(o);
++		if (i % 16 == 0)
++			frameRows.append(QVector<QImage>());
++		frameRows.last().append(view(c, f, false));
++	}
++	if (!savePng(sheet(c, frameRows, options.sheetScale), dir.filePath("sheets/frames.png"), error))
++		return false;
++
++	// The actions.
++	QJsonArray actions;
++	int nviews = 0;
++	const QVector<AnimAction> list = anims.actions(shape);
++	for (const AnimAction &a : list)
++	{
++		const QString name = QStringLiteral("%1_%2").arg(a.action, 2, 10, QLatin1Char('0')).arg(animActionName(a.action));
++		if (!dir.mkpath("views/" + name))
++		{
++			if (error)
++				*error = QStringLiteral("Cannot make %1").arg(dir.filePath("views/" + name));
++			return false;
++		}
++		QJsonArray dirs;
++		QVector<QVector<QImage>> rows;
++		for (int d = 0; d < 8; d++)
++		{
++			QJsonArray steps;
++			rows.append(QVector<QImage>());
++			for (int s = 0; s < a.steps[d].size(); s++)
++			{
++				const AnimStep &st = a.steps[d][s];
++				const QImage img = view(c, shapes.frame(shape, st.frame), st.flipped);
++				const QString file = QStringLiteral("views/%1/d%2_s%3.png").arg(name).arg(d).arg(s, 2, 10, QLatin1Char('0'));
++				if (!savePng(img, dir.filePath(file), error))
++					return false;
++				nviews++;
++				rows.last().append(img);
++				QJsonObject o{{"frame", st.frame}, {"flipped", st.flipped}, {"file", file}, {"deltaDir", st.deltaDir},
++					{"deltaZ", st.deltaZ}, {"onGround", st.onGround}, {"sfx", st.sfx}, {"special", st.special},
++					{"attackRange", st.attackRange}, {"callUsecode", st.callUsecode}, {"flagsHi", st.flagsHi},
++					{"flag80", st.flag80}};
++				steps.append(o);
++			}
++			dirs.append(steps);
++		}
++		if (!savePng(sheet(c, rows, options.sheetScale), dir.filePath("sheets/" + name + ".png"), error))
++			return false;
++		actions.append(QJsonObject{{"action", a.action}, {"name", animActionName(a.action)}, {"steps", a.frames},
++			{"looping", a.looping}, {"twoStep", a.twoStep}, {"attack", a.attack}, {"unstoppable", a.unstoppable},
++			{"looping2", a.looping2}, {"hanging", a.hanging}, {"repeat", a.repeat}, {"headerWord1", a.header},
++			{"directions", dirs}});
++	}
++
++	const TypeInfo &t = shapes.type(shape);
++	QJsonObject doc{
++		{"shape", shape},
++		{"canvas", QJsonObject{{"width", c.width}, {"height", c.height}, {"hotspotX", c.hx}, {"hotspotY", c.hy}}},
++		{"typeflag", QJsonObject{{"xSize", t.xSize}, {"ySize", t.ySize}, {"zSize", t.zSize}, {"worldX", t.worldX()},
++			{"worldY", t.worldY()}, {"worldZ", t.worldZ()}, {"family", t.family}, {"animType", t.animType},
++			{"solid", t.solid}, {"weight", t.weight}, {"volume", t.volume}}},
++		{"projection", QJsonObject{
++			{"screenX", "(x - y) / 4"}, {"screenY", "(x + y) / 8 - z"},
++			{"note", "World to screen pixels (ui/maprender.cpp, MapRender::toScreen). The hot spot is where the "
++				"actor's world point lands. Directions are the game's 0..7, as ANIM.DAT stores them (which "
++				"way each faces on screen is still to be measured). A flipped step mirrors the frame about the "
++				"hot spot's column."}}},
++		{"frames", frames},
++		{"actions", actions}};
++	QFile jf(dir.filePath("shape.json"));
++	if (!jf.open(QIODevice::WriteOnly) || jf.write(QJsonDocument(doc).toJson()) < 0)
++	{
++		if (error)
++			*error = QStringLiteral("Cannot write %1").arg(jf.fileName());
++		return false;
++	}
++	report << "shape " << shape << ": " << nframes << " frames, " << list.size() << " actions, " << nviews
++		   << " views, canvas " << c.width << "x" << c.height << " -> " << dir.path() << Qt::endl;
++	return true;
++}
++
++bool write(const QString &gameDir, const QString &out, const Options &options, QTextStream &report, QString *error)
++{
++	const QString staticDir = findFile(QDir(gameDir), "STATIC");
++	if (staticDir.isEmpty())
++	{
++		if (error)
++			*error = QStringLiteral("No STATIC folder in %1").arg(gameDir);
++		return false;
++	}
++	Shapes shapes;
++	if (!shapes.load(staticDir, error))
++		return false;
++	AnimDat anims;
++	const QString animPath = findFile(QDir(staticDir), "ANIM.DAT");
++	if (!anims.load(animPath.isEmpty() ? QDir(staticDir).filePath("ANIM.DAT") : animPath, error))
++		return false;
++	QDir root(out);
++	if (!root.mkpath("."))
++	{
++		if (error)
++			*error = QStringLiteral("Cannot make %1").arg(out);
++		return false;
++	}
++	const QVector<int> list = options.shapes.isEmpty() ? QVector<int>{1} : options.shapes;
++	for (int shape : list)
++		if (!writeShape(shapes, anims, shape, root, options, report, error))
++			return false;
++	return true;
++}
++
++}
+diff --git a/ultima8-portable/editor/src/ui/spriteexport.h b/ultima8-portable/editor/src/ui/spriteexport.h
+new file mode 100644
+index 0000000..2e9add8
+--- /dev/null
++++ b/ultima8-portable/editor/src/ui/spriteexport.h
+@@ -0,0 +1,37 @@
++// The sprite export (--export-sprites): an actor shape's frames as the game draws them, for
++// each action, direction and step, lined up on one canvas per shape so that every view puts
++// the shape's hot spot (the actor's screen position) on the same pixel. For rebuilding 3D
++// models from the sprites (U8SpritesTo3D).
++//
++// For each shape it writes, under dir/shape_NNNN/:
++//   shape.json       the canvas, the hot spot, the TYPEFLAG box, the projection, every frame's
++//                    size and hot spot, and every action's steps for each direction
++//   frames/FFF.png   each frame of the shape as stored (RGBA, alpha 0 where it skips)
++//   views/AA_name/dD_sSS.png
++//                    step SS of action AA in direction D, mirrored when the step says so,
++//                    on the shape's canvas
++//   sheets/AA_name.png
++//                    the action's views, a row a direction and a column a step, at 2x, with
++//                    the hot spot marked (for looking at, not for measuring)
++//   sheets/frames.png every stored frame, on the canvas, 16 to a row
++#pragma once
++
++#include <QString>
++#include <QVector>
++
++class QTextStream;
++
++namespace SpriteExport
++{
++
++struct Options
++{
++	QVector<int> shapes;	// empty: shape 1, the Avatar
++	int sheetScale = 2;
++};
++
++// Reads STATIC from the game folder, writes the export to dir (made if missing) and a line a
++// shape to report. False, with why, on failure.
++bool write(const QString &gameDir, const QString &dir, const Options &options, QTextStream &report, QString *error);
++
++}
+-- 
+2.53.0
+
